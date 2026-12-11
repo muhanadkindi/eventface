@@ -18,6 +18,10 @@ class Settings(BaseSettings):
     secret_key: str = "dev-only-change-me"
     public_web_url: str = "http://localhost:3000"
     cookie_secure: bool = False
+    # trust X-Forwarded-For (the Next.js proxy sets it); turn off if the API is exposed directly
+    trust_proxy: bool = True
+    max_upload_mb: int = 60
+    upload_batch: int = 100
 
     face_model: str = "buffalo_l"
     insightface_home: str | None = None
