@@ -20,8 +20,8 @@ class SignupIn(BaseModel):
 
 
 class LoginIn(BaseModel):
-    email: EmailStr
-    password: str
+    email: str = Field(max_length=320)
+    password: str = Field(max_length=200)
 
 
 def user_out(u: User) -> dict:

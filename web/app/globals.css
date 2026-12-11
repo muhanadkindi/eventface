@@ -1,0 +1,48 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: var(--font-manrope), ui-sans-serif, system-ui, sans-serif;
+  --font-display: var(--font-fraunces), ui-serif, Georgia, serif;
+  --color-paper: #faf7f2;
+  --color-card: #ffffff;
+  --color-ink: #1d1a17;
+  --color-muted: #6b645c;
+  --color-line: #e7e0d6;
+  --color-accent: #9b3d4a;
+  --color-accent-dark: #7d2f3b;
+  --color-accent-soft: #f5e7e8;
+  --color-good: #2f6b4f;
+  --color-warn: #9a6200;
+  --color-bad: #b42318;
+  --radius-card: 18px;
+}
+
+html, body { background: var(--color-paper); color: var(--color-ink); }
+body { -webkit-font-smoothing: antialiased; }
+
+@utility btn {
+    @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-xl px-5 text-[15px] font-semibold transition
+      disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent;
+  }
+
+@utility btn-primary { @apply btn bg-accent text-white hover:bg-accent-dark; }
+
+@utility btn-ghost { @apply btn border border-line bg-card text-ink hover:bg-paper; }
+
+@utility btn-danger { @apply btn border border-bad/30 bg-card text-bad hover:bg-bad/5; }
+
+@utility input {
+    @apply min-h-11 w-full rounded-xl border border-line bg-card px-3.5 text-[15px] text-ink placeholder:text-muted/70
+      focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/20;
+  }
+
+@utility label { @apply mb-1.5 block text-sm font-medium text-ink; }
+
+@utility card { @apply rounded-[var(--radius-card)] border border-line bg-card; }
+
+@utility hint { @apply text-sm text-muted; }
+
+@media print {
+  .no-print { display: none !important; }
+  html, body { background: white; }
+}
