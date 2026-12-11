@@ -9,7 +9,7 @@ from .routes import auth, events, guest
 from .services import storage
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s %(message)s")
-# Selfies arrive as multipart bodies; never log request bodies. Access logs carry path + status only.
+# Selfies arrive as JSON bodies held in memory; never log request bodies. Access logs carry path + status only.
 
 
 @asynccontextmanager
