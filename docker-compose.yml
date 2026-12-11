@@ -3,7 +3,7 @@ name: eventface
 x-api-env: &api-env
   DATABASE_URL: postgresql+psycopg://eventface:eventface@db:5432/eventface
   REDIS_URL: redis://redis:6379/0
-  S3_ENDPOINT: http://minio:9000
+  S3_ENDPOINT: http://storage:9000
   S3_PUBLIC_ENDPOINT: ${S3_PUBLIC_ENDPOINT:-http://localhost:9000}
   S3_ACCESS_KEY: ${S3_ACCESS_KEY:-eventface}
   S3_SECRET_KEY: ${S3_SECRET_KEY:-eventface-secret}
@@ -39,36 +39,43 @@ services:
       interval: 3s
       retries: 20
 
-  minio:
-    # MinIO no longer publishes to Docker Hub; pinned release from its own registry. Override with MINIO_IMAGE.
-    image: ${MINIO_IMAGE:-quay.io/minio/minio:RELEASE.2025-04-22T22-12-26Z}
-    command: server /data --console-address ":9001"
+  storage:
+    # S3-compatible object storage (SeaweedFS, Apache-2.0). MinIO's community images are no longer
+    # published. Any S3 service works: point S3_ENDPOINT / S3_PUBLIC_ENDPOINT at it.
+    image: ${SEAWEEDFS_IMAGE:-chrislusf/seaweedfs:latest}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        mkdir -p /etc/seaweedfs
+        printf '{"identities":[{"name":"eventface","credentials":[{"accessKey":"%s","secretKey":"%s"}],"actions":["Admin","Read","Write","List","Tagging"]}]}' "$$S3_ACCESS_KEY" "$$S3_SECRET_KEY" > /etc/seaweedfs/s3.json
+        weed version
+        exec weed server -dir=/data -ip.bind=0.0.0.0 -volume.max=0 -master.volumeSizeLimitMB=1024 -s3 -s3.port=9000 -s3.config=/etc/seaweedfs/s3.json
     environment:
-      MINIO_ROOT_USER: ${S3_ACCESS_KEY:-eventface}
-      MINIO_ROOT_PASSWORD: ${S3_SECRET_KEY:-eventface-secret}
-      # browsers upload straight to MinIO with presigned URLs
-      MINIO_API_CORS_ALLOW_ORIGIN: ${PUBLIC_WEB_URL:-http://localhost:3000}
-    ports: ["9000:9000", "9001:9001"]
-    volumes: [miniodata:/data]
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:-eventface}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:-eventface-secret}
+    ports: ["9000:9000"]
+    volumes: [storagedata:/data]
     healthcheck:
-      test: ["CMD", "mc", "ready", "local"]
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:9000/status || wget -q -O /dev/null http://127.0.0.1:9000/healthz"]
       interval: 3s
-      retries: 20
+      retries: 40
 
   api:
     build: ./api
     command: sh -c "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000"
+    restart: unless-stopped
     environment: *api-env
     ports: ["8000:8000"]
     volumes: [models:/models, ./seed/photos:/seed/photos:ro]
     depends_on:
       db: {condition: service_healthy}
       redis: {condition: service_healthy}
-      minio: {condition: service_healthy}
+      storage: {condition: service_healthy}
 
   worker:
     build: ./api
     command: python -m app.worker
+    restart: unless-stopped
     environment: *api-env
     volumes: [models:/models]
     depends_on:
@@ -77,6 +84,7 @@ services:
   scheduler:
     build: ./api
     command: python -m app.scheduler
+    restart: unless-stopped
     environment: *api-env
     depends_on:
       api: {condition: service_started}
@@ -91,5 +99,5 @@ services:
 
 volumes:
   pgdata:
-  miniodata:
+  storagedata:
   models:

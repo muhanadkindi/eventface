@@ -10,7 +10,7 @@ accounts, and selfies are never stored.
 ```
  Photographer ─┐                                   ┌─► Postgres + pgvector  (events, photos, face embeddings)
  Guest phone ──┼─► web (Next.js) ──/api/*──► api (FastAPI) ─┼─► Redis ──► worker (InsightFace, thumbnails)
-               │                                   └─► MinIO / S3  (originals, web copies, thumbnails)
+               │                                   └─► S3 storage  (originals, web copies, thumbnails)
                └──── presigned PUT / GET (uploads and photos go straight to storage) ────┘
 ```
 
@@ -20,7 +20,7 @@ accounts, and selfies are never stored.
 | `api` | FastAPI. Auth, events, upload URLs, guest search, zip downloads. Runs migrations on start. |
 | `worker` | RQ worker (same Python code). Fixes rotation, makes a 1600px web copy and a 400px thumbnail, detects faces, stores 512-d embeddings. Loads the model once. |
 | `scheduler` | Hourly: deletes expired events (files, photos, embeddings) and uploads that never finished. |
-| `db` / `redis` / `minio` | Postgres 16 with pgvector, Redis 7, MinIO. |
+| `db` / `redis` / `storage` | Postgres 16 with pgvector, Redis 7, and SeaweedFS as a local S3 server (MinIO no longer publishes community images). In production use any S3 service. |
 
 ## Run it
 
@@ -36,7 +36,7 @@ The first start builds the images and the worker downloads the buffalo_l model (
 
 - Web app: http://localhost:3000
 - API docs: http://localhost:8000/api/docs
-- MinIO console: http://localhost:9001 (`eventface` / `eventface-secret`)
+- S3 storage: http://localhost:9000 (access key `eventface`, secret `eventface-secret`)
 
 ### Sample event
 
@@ -56,7 +56,7 @@ This creates a photographer account **demo@example.com / eventface-demo** and an
 ### Trying the guest flow on a phone
 
 Browsers only open the camera on `https://` pages (or `localhost`), so a phone can't use
-`http://192.168.x.x:3000`. Use a tunnel to both the web app and MinIO, for example with Cloudflare:
+`http://192.168.x.x:3000`. Use a tunnel to both the web app and the storage port, for example with Cloudflare:
 
 ```bash
 cloudflared tunnel --url http://localhost:3000   # → https://abc.trycloudflare.com
@@ -143,9 +143,9 @@ Set these in `.env` (Compose) or in your host's environment.
 | `PUBLIC_WEB_URL` | `http://localhost:3000` | api | Base URL in guest links and QR codes. |
 | `DATABASE_URL` | compose `db` | api, worker | SQLAlchemy URL, `postgresql+psycopg://…`. Needs the `vector` and `citext` extensions. |
 | `REDIS_URL` | compose `redis` | api, worker | Job queue and rate limits. |
-| `S3_ENDPOINT` | `http://minio:9000` | api, worker | Storage endpoint the server uses. Empty = AWS S3. |
+| `S3_ENDPOINT` | `http://storage:9000` | api, worker | Storage endpoint the server uses. Empty = AWS S3. |
 | `S3_PUBLIC_ENDPOINT` | `http://localhost:9000` | api | Endpoint browsers reach; presigned URLs are signed for it. |
-| `S3_ACCESS_KEY` / `S3_SECRET_KEY` | `eventface` / `eventface-secret` | api, worker, minio | Storage credentials. |
+| `S3_ACCESS_KEY` / `S3_SECRET_KEY` | `eventface` / `eventface-secret` | api, worker, storage | Storage credentials. |
 | `S3_BUCKET` / `S3_REGION` | `eventface` / `us-east-1` | api, worker | Bucket (created on start if missing). |
 | `FACE_MODEL` | `buffalo_l` | worker, api | InsightFace model pack. |
 | `INSIGHTFACE_HOME` | `/models` | worker, api | Where model weights are downloaded. |
@@ -153,6 +153,7 @@ Set these in `.env` (Compose) or in your host's environment.
 | `TRUST_PROXY` | `true` | api | Read client IPs from `X-Forwarded-For`. |
 | `DEFAULT_THRESHOLD` / `DEFAULT_EXPIRY_DAYS` | `0.45` / `90` | api | Defaults for new events. |
 | `MAX_UPLOAD_MB` | `60` | api | Largest photo accepted. |
+| `SEAWEEDFS_IMAGE` | `chrislusf/seaweedfs:latest` | storage | Local S3 server image; pin a version tag for repeatable setups. |
 | `API_INTERNAL_URL` | `http://api:8000` | web | Where the web app's `/api/*` proxy sends requests. |
 
 Rate limits, URL lifetimes and detection settings are in `api/app/config.py` and can be set the same
@@ -184,8 +185,8 @@ Most tests use a fake model that treats coloured squares as faces, so they run i
 ## Deploying
 
 A sensible small setup: **Vercel** for the web app, a **VPS or Railway** for the API, worker,
-Postgres and Redis, and **S3-compatible storage** (AWS S3, Cloudflare R2, Backblaze B2, or MinIO on
-the VPS).
+Postgres and Redis, and **S3-compatible storage** (AWS S3, Cloudflare R2, Backblaze B2, or the bundled
+SeaweedFS on the VPS).
 
 **Web (Vercel).** Import the repo, set the root directory to `web`, and set `API_INTERNAL_URL` to the
 public API URL (for example `https://api.example.com`). The `/api/*` route handler forwards requests at
@@ -194,7 +195,7 @@ streams through a function, which is subject to Vercel's function duration limit
 point guests at the API domain directly or raise the limit on a paid plan.
 
 **API + worker (VPS with Docker).** Copy the repo and `.env`, then
-`docker compose up -d db redis api worker scheduler` (add `minio` if you host storage there too). Put
+`docker compose up -d db redis api worker scheduler` (add `storage` if you host storage there too). Put
 Caddy or nginx in front with HTTPS. Set `COOKIE_SECURE=true`, a long `SECRET_KEY`,
 `PUBLIC_WEB_URL=https://your-vercel-domain`, and real storage credentials. Scale `worker` with the CPU
 cores you have.
@@ -205,8 +206,8 @@ cores you have.
 the `pgvector/pgvector:pg16` image) and Redis. Mount a volume at `/models` on the worker so the model
 isn't downloaded on every deploy.
 
-**Storage.** Make the bucket private. Allow CORS `PUT` and `GET` from your web origin (MinIO:
-`MINIO_API_CORS_ALLOW_ORIGIN`; S3/R2: a bucket CORS rule). Set `S3_PUBLIC_ENDPOINT` to the endpoint
+**Storage.** Make the bucket private. Allow CORS `PUT` and `GET` from your web origin (the bundled
+SeaweedFS allows any origin by default; S3/R2: a bucket CORS rule). Set `S3_PUBLIC_ENDPOINT` to the endpoint
 browsers use (for AWS S3, leave `S3_ENDPOINT` and `S3_PUBLIC_ENDPOINT` empty).
 
 **Production checklist.**

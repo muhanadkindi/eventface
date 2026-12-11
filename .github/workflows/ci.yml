@@ -48,6 +48,19 @@ jobs:
         run: docker compose up -d --build --wait --wait-timeout 600
       - name: Health through the web proxy
         run: curl -fsS http://localhost:3000/api/health
+      - name: Browser-style storage access (presigned PUT/GET, CORS)
+        run: |
+          docker compose logs storage | grep -i version | head -3 || true
+          PUT=$(docker compose exec -T api python -c "from app.services import storage; print(storage.presign_put('ci/check.jpg', 'image/jpeg'))")
+          GET=$(docker compose exec -T api python -c "from app.services import storage; print(storage.presign_get('ci/check.jpg'))")
+          echo "hello" > /tmp/check.jpg
+          curl -fsS -X PUT -H "Content-Type: image/jpeg" --data-binary @/tmp/check.jpg "$PUT"
+          test "$(curl -fsS "$GET")" = "hello"
+          curl -sS -o /dev/null -D /tmp/cors.txt -X OPTIONS "$PUT" -H "Origin: http://localhost:3000" \
+            -H "Access-Control-Request-Method: PUT" -H "Access-Control-Request-Headers: content-type"
+          cat /tmp/cors.txt
+          grep -qi "access-control-allow-origin" /tmp/cors.txt
+          test "$(curl -s -o /dev/null -w '%{http_code}' "${GET}x")" = "403"   # tampered signature refused
       - name: Seed the sample event and wait for processing
         run: |
           docker compose exec -T api python -m app.seed
