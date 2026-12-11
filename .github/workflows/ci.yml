@@ -1,0 +1,61 @@
+name: CI
+on:
+  push:
+  pull_request:
+
+jobs:
+  api:
+    runs-on: ubuntu-latest
+    services:
+      db:
+        image: pgvector/pgvector:pg16
+        env: {POSTGRES_USER: eventface, POSTGRES_PASSWORD: eventface, POSTGRES_DB: eventface}
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U eventface" --health-interval 3s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12", cache: pip, cache-dependency-path: api/requirements*.txt}
+      - uses: actions/cache@v4
+        with: {path: ~/insightface, key: buffalo_l-v1}
+      - run: pip install -r api/requirements-dev.txt
+      - name: Download face model (cached)
+        working-directory: api
+        run: python -c "from app.services.faces import InsightFaceAnalyzer; InsightFaceAnalyzer('buffalo_l', '$HOME/insightface')"
+      - name: Tests (including the real model)
+        working-directory: api
+        env:
+          TEST_DATABASE_URL: postgresql+psycopg://eventface:eventface@localhost:5432/eventface_test
+          INSIGHTFACE_HOME: /home/runner/insightface
+        run: pytest -q
+
+  web:
+    runs-on: ubuntu-latest
+    defaults: {run: {working-directory: web}}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: 22, cache: npm, cache-dependency-path: web/package-lock.json}
+      - run: npm ci
+      - run: npx tsc --noEmit
+      - run: npm run build
+
+  compose:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: docker compose up
+        run: docker compose up -d --build --wait --wait-timeout 600
+      - name: Health through the web proxy
+        run: curl -fsS http://localhost:3000/api/health
+      - name: Seed the sample event and wait for processing
+        run: |
+          docker compose exec -T api python -m app.seed
+          for i in $(seq 1 90); do
+            left=$(docker compose exec -T db psql -U eventface -Atc "select count(*) from photos where status in ('queued','processing')")
+            [ "$left" = "0" ] && break; sleep 5
+          done
+          docker compose exec -T db psql -U eventface -c "select status, count(*), sum(face_count) from photos group by 1"
+          test "$(docker compose exec -T db psql -U eventface -Atc "select count(*) from photos where status='done'")" -gt 0
+      - if: failure()
+        run: docker compose logs --tail 100

@@ -7,3 +7,4 @@ node_modules/
 .next/
 seed/photos/*
 !seed/photos/.gitkeep
+*.tsbuildinfo
