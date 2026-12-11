@@ -66,10 +66,10 @@ class EventIn(BaseModel):
     name: str = Field(min_length=1, max_length=200)
     event_date: date | None = None
     pin: str | None = Field(default=None, pattern=r"^\d{4,8}$")
-    match_threshold: float = Field(default=0.45, ge=0.2, le=0.9)
+    match_threshold: float | None = Field(default=None, ge=0.2, le=0.9)  # None = DEFAULT_THRESHOLD
     liveness_required: bool = True
     contact_email: str | None = Field(default=None, max_length=200)
-    expires_in_days: int = Field(default=90, ge=1, le=365)
+    expires_in_days: int | None = Field(default=None, ge=1, le=365)  # None = DEFAULT_EXPIRY_DAYS
 
 
 class EventPatch(BaseModel):
@@ -90,16 +90,17 @@ def list_events(user: User = Depends(current_user), db: Session = Depends(get_db
 
 @router.post("")
 def create_event(body: EventIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    s = get_settings()
     ev = Event(
         owner_id=user.id,
         name=body.name.strip(),
         event_date=body.event_date,
         guest_token=security.new_guest_token(),
         pin_hash=security.hash_secret(body.pin) if body.pin else None,
-        match_threshold=body.match_threshold,
+        match_threshold=body.match_threshold if body.match_threshold is not None else s.default_threshold,
         liveness_required=body.liveness_required,
         contact_email=(body.contact_email or user.email).strip(),
-        expires_at=datetime.now(timezone.utc) + timedelta(days=body.expires_in_days),
+        expires_at=datetime.now(timezone.utc) + timedelta(days=body.expires_in_days or s.default_expiry_days),
     )
     db.add(ev)
     db.commit()
