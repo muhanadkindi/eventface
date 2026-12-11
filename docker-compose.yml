@@ -1,0 +1,89 @@
+name: eventface
+
+x-api-env: &api-env
+  DATABASE_URL: postgresql+psycopg://eventface:eventface@db:5432/eventface
+  REDIS_URL: redis://redis:6379/0
+  S3_ENDPOINT: http://minio:9000
+  S3_PUBLIC_ENDPOINT: ${S3_PUBLIC_ENDPOINT:-http://localhost:9000}
+  S3_ACCESS_KEY: ${S3_ACCESS_KEY:-eventface}
+  S3_SECRET_KEY: ${S3_SECRET_KEY:-eventface-secret}
+  S3_BUCKET: ${S3_BUCKET:-eventface}
+  S3_REGION: ${S3_REGION:-us-east-1}
+  SECRET_KEY: ${SECRET_KEY:-dev-only-change-me}
+  PUBLIC_WEB_URL: ${PUBLIC_WEB_URL:-http://localhost:3000}
+  INSIGHTFACE_HOME: /models
+  FACE_MODEL: ${FACE_MODEL:-buffalo_l}
+
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: eventface
+      POSTGRES_PASSWORD: eventface
+      POSTGRES_DB: eventface
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U eventface"]
+      interval: 3s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      retries: 20
+
+  minio:
+    image: minio/minio:latest
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${S3_ACCESS_KEY:-eventface}
+      MINIO_ROOT_PASSWORD: ${S3_SECRET_KEY:-eventface-secret}
+      # browsers upload straight to MinIO with presigned URLs
+      MINIO_API_CORS_ALLOW_ORIGIN: ${PUBLIC_WEB_URL:-http://localhost:3000}
+    ports: ["9000:9000", "9001:9001"]
+    volumes: [miniodata:/data]
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 3s
+      retries: 20
+
+  api:
+    build: ./api
+    command: sh -c "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000"
+    environment: *api-env
+    ports: ["8000:8000"]
+    volumes: [models:/models]
+    depends_on:
+      db: {condition: service_healthy}
+      redis: {condition: service_healthy}
+      minio: {condition: service_healthy}
+
+  worker:
+    build: ./api
+    command: python -m app.worker
+    environment: *api-env
+    volumes: [models:/models]
+    depends_on:
+      api: {condition: service_started}
+
+  scheduler:
+    build: ./api
+    command: python -m app.scheduler
+    environment: *api-env
+    depends_on:
+      api: {condition: service_started}
+
+  web:
+    build: ./web
+    environment:
+      API_INTERNAL_URL: http://api:8000
+    ports: ["3000:3000"]
+    depends_on:
+      api: {condition: service_started}
+
+volumes:
+  pgdata:
+  miniodata:
+  models:
