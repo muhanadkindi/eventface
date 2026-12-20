@@ -108,12 +108,33 @@ function Photos({ eventId, reloadKey, onChange }: { eventId: string; reloadKey: 
   const [page, setPage] = useState(1);
   const [filter, setFilter] = useState("");
   const [open, setOpen] = useState<PhotoT | null>(null);
+  const [showFaces, setShowFaces] = useState(false);
+  const [selecting, setSelecting] = useState(false);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [error, setError] = useState("");
   const per = 60;
+
+  useEffect(() => { setShowFaces(localStorage.getItem("ef-show-faces") === "1"); }, []);
+  function toggleFaces() {
+    setShowFaces((v) => { localStorage.setItem("ef-show-faces", v ? "0" : "1"); return !v; });
+  }
 
   const load = useCallback(() => {
     api<{ total: number; photos: PhotoT[] }>(`/api/events/${eventId}/photos?page=${page}&per_page=${per}${filter ? `&status=${filter}` : ""}`).then(setData).catch(() => {});
   }, [eventId, page, filter]);
   useEffect(load, [load, reloadKey]);
+
+  useEffect(() => {
+    if (!selecting) return;
+    const k = (e: KeyboardEvent) => { if (e.key === "Escape") stopSelecting(); };
+    window.addEventListener("keydown", k);
+    return () => window.removeEventListener("keydown", k);
+  }, [selecting]);
+
+  function stopSelecting() { setSelecting(false); setSelected(new Set()); setError(""); }
+  function toggle(id: string) {
+    setSelected((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  }
 
   async function remove(p: PhotoT) {
     await api(`/api/events/${eventId}/photos/${p.id}`, { method: "DELETE" });
@@ -122,32 +143,91 @@ function Photos({ eventId, reloadKey, onChange }: { eventId: string; reloadKey: 
     onChange();
   }
 
+  async function removeSelected() {
+    setError("");
+    try {
+      await api(`/api/events/${eventId}/photos/delete`, { method: "POST", json: { photo_ids: Array.from(selected) } });
+      stopSelecting();
+      load();
+      onChange();
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : "Couldn't delete the photos.");
+    }
+  }
+
   const pages = data ? Math.max(1, Math.ceil(data.total / per)) : 1;
+  const pageIds = data?.photos.map((p) => p.id) ?? [];
+  const allOnPage = pageIds.length > 0 && pageIds.every((id) => selected.has(id));
   return (
     <section className="card p-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-lg font-semibold">Photos {data ? <span className="font-normal text-muted">({data.total})</span> : null}</h2>
-        <div className="flex gap-1 rounded-xl bg-paper p-1 text-sm" role="tablist">
-          {[["", "All"], ["done", "Ready"], ["queued", "Waiting"], ["failed", "Failed"]].map(([v, l]) => (
-            <button key={v} role="tab" aria-selected={filter === v}
-              className={`min-h-9 rounded-lg px-3 ${filter === v ? "bg-card font-semibold shadow-sm" : "text-muted"}`}
-              onClick={() => { setFilter(v); setPage(1); }}>{l}</button>
-          ))}
+        <div className="flex flex-wrap items-center gap-2">
+          <button type="button" aria-pressed={showFaces} onClick={toggleFaces}
+            className={`btn min-h-9 border px-3 text-sm ${showFaces ? "border-accent bg-accent-soft text-accent-dark" : "border-line bg-card text-ink hover:bg-paper"}`}>
+            <FaceIcon /> {showFaces ? "Hide faces" : "Show faces"}
+          </button>
+          <button type="button" aria-pressed={selecting} onClick={() => (selecting ? stopSelecting() : setSelecting(true))}
+            className={`btn min-h-9 border px-3 text-sm ${selecting ? "border-accent bg-accent-soft text-accent-dark" : "border-line bg-card text-ink hover:bg-paper"}`}>
+            {selecting ? "Done" : "Select"}
+          </button>
+          <div className="flex gap-1 rounded-xl bg-paper p-1 text-sm" role="tablist">
+            {[["", "All"], ["done", "Ready"], ["queued", "Waiting"], ["failed", "Failed"]].map(([v, l]) => (
+              <button key={v} role="tab" aria-selected={filter === v}
+                className={`min-h-9 rounded-lg px-3 ${filter === v ? "bg-card font-semibold shadow-sm" : "text-muted"}`}
+                onClick={() => { setFilter(v); setPage(1); setSelected(new Set()); }}>{l}</button>
+            ))}
+          </div>
         </div>
       </div>
+
+      {selecting && (
+        <div className="sticky top-0 z-10 mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl border border-line bg-paper/95 px-3 py-2 text-sm backdrop-blur">
+          <span className="font-semibold">{selected.size} selected</span>
+          <button className="font-semibold text-accent" onClick={() => setSelected((s) => {
+            const n = new Set(s);
+            pageIds.forEach((id) => (allOnPage ? n.delete(id) : n.add(id)));
+            return n;
+          })}>
+            {allOnPage ? "Unselect this page" : "Select this page"}
+          </button>
+          {selected.size > 0 && <button className="font-semibold text-accent" onClick={() => setSelected(new Set())}>Clear</button>}
+          <span className="ml-auto">
+            <ConfirmButton className="btn-danger min-h-9 px-3 text-sm" disabled={!selected.size}
+              confirmText={`Tap again to delete ${selected.size}`} onConfirm={removeSelected}>
+              Delete {selected.size || ""} photo{selected.size === 1 ? "" : "s"}
+            </ConfirmButton>
+          </span>
+          {error && <div className="w-full"><ErrorNote>{error}</ErrorNote></div>}
+        </div>
+      )}
+
       {data && data.photos.length === 0 && <p className="hint mt-6">No photos here yet.</p>}
       <ul className="mt-4 grid grid-cols-3 gap-2 sm:grid-cols-4 md:grid-cols-6">
-        {data?.photos.map((p) => (
-          <li key={p.id}>
-            <button className="group relative block aspect-square w-full overflow-hidden rounded-lg bg-paper" onClick={() => setOpen(p)}>
-              {p.thumb_url
-                // eslint-disable-next-line @next/next/no-img-element
-                ? <img src={p.thumb_url} alt={p.filename} loading="lazy" className="h-full w-full object-cover transition group-hover:scale-105" />
-                : <span className="flex h-full items-center justify-center p-1 text-xs text-muted">{p.status === "failed" ? "Failed" : "Processing…"}</span>}
-              {p.status === "done" && <span className="absolute bottom-1 right-1 rounded bg-black/60 px-1.5 text-[11px] text-white">{p.face_count} 👤</span>}
-            </button>
-          </li>
-        ))}
+        {data?.photos.map((p) => {
+          const isSel = selected.has(p.id);
+          return (
+            <li key={p.id}>
+              <button
+                className={`group relative flex aspect-square w-full items-center justify-center overflow-hidden rounded-lg bg-paper outline-offset-2 ${isSel ? "outline-3 outline-accent" : ""}`}
+                aria-pressed={selecting ? isSel : undefined}
+                aria-label={selecting ? `${isSel ? "Unselect" : "Select"} ${p.filename}` : `Open ${p.filename}`}
+                onClick={() => (selecting ? toggle(p.id) : setOpen(p))}
+              >
+                {p.thumb_url ? (
+                  <FramedPhoto src={p.thumb_url} alt={p.filename} photo={p} showFaces={showFaces} fill="tile" />
+                ) : (
+                  <span className="p-1 text-xs text-muted">{p.status === "failed" ? "Failed" : "Processing…"}</span>
+                )}
+                {p.status === "done" && <span className="absolute bottom-1 right-1 rounded bg-black/60 px-1.5 text-[11px] text-white">{p.face_count} 👤</span>}
+                {selecting && (
+                  <span className={`absolute left-1.5 top-1.5 flex h-6 w-6 items-center justify-center rounded-full border-2 text-sm font-bold ${isSel ? "border-accent bg-accent text-white" : "border-white bg-black/30 text-transparent"}`} aria-hidden>✓</span>
+                )}
+                {isSel && <span className="pointer-events-none absolute inset-0 bg-accent/15" />}
+              </button>
+            </li>
+          );
+        })}
       </ul>
       {pages > 1 && (
         <div className="mt-4 flex items-center justify-center gap-3 text-sm">
@@ -158,14 +238,14 @@ function Photos({ eventId, reloadKey, onChange }: { eventId: string; reloadKey: 
       )}
       {open && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4" onClick={() => setOpen(null)}>
-          <div className="max-h-full w-full max-w-3xl" onClick={(e) => e.stopPropagation()}>
+          <div className="flex max-h-full w-full max-w-3xl flex-col items-center" onClick={(e) => e.stopPropagation()}>
             {open.web_url
-              // eslint-disable-next-line @next/next/no-img-element
-              ? <img src={open.web_url} alt={open.filename} className="mx-auto max-h-[75vh] rounded-lg object-contain" />
+              ? <FramedPhoto src={open.web_url} alt={open.filename} photo={open} showFaces={showFaces} fill="viewer" />
               : <p className="text-center text-white">{open.error || "Not processed yet."}</p>}
-            <div className="mt-3 flex items-center justify-between gap-3 text-white">
+            <div className="mt-3 flex w-full flex-wrap items-center justify-between gap-3 text-white">
               <span className="truncate text-sm">{open.filename}{open.status === "done" ? ` · ${open.face_count} face(s)` : ""}</span>
               <div className="flex gap-2">
+                <button className="btn-ghost" aria-pressed={showFaces} onClick={toggleFaces}>{showFaces ? "Hide faces" : "Show faces"}</button>
                 <button className="btn-ghost" onClick={() => setOpen(null)}>Close</button>
                 <ConfirmButton onConfirm={() => remove(open)}>Delete photo</ConfirmButton>
               </div>
@@ -174,6 +254,58 @@ function Photos({ eventId, reloadKey, onChange }: { eventId: string; reloadKey: 
         </div>
       )}
     </section>
+  );
+}
+
+/** A photo with optional boxes around the detected faces. Boxes come in the photo's own pixels, so the
+ *  image is shown whole (not cropped) while boxes are on. */
+function FramedPhoto({ src, alt, photo, showFaces, fill }: {
+  src: string; alt: string; photo: PhotoT; showFaces: boolean; fill: "tile" | "viewer";
+}) {
+  const w = photo.width || 0;
+  const h = photo.height || 0;
+  const boxes = showFaces && w > 0 && h > 0;
+  if (!boxes) {
+    return fill === "tile"
+      // eslint-disable-next-line @next/next/no-img-element
+      ? <img src={src} alt={alt} loading="lazy" className="h-full w-full object-cover transition group-hover:scale-105" />
+      // eslint-disable-next-line @next/next/no-img-element
+      : <img src={src} alt={alt} className="max-h-[75vh] rounded-lg object-contain" />;
+  }
+  const style: React.CSSProperties = fill === "tile"
+    ? { aspectRatio: `${w} / ${h}`, width: w >= h ? "100%" : "auto", height: w >= h ? "auto" : "100%" }
+    : { aspectRatio: `${w} / ${h}`, width: `min(100%, calc(75vh * ${w / h}))` };
+  return (
+    <span className="relative block overflow-hidden rounded-lg" style={style}>
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src={src} alt={alt} loading="lazy" className="h-full w-full" />
+      {photo.faces.map((f, i) => {
+        const [x1, y1, x2, y2] = f.bbox;
+        return (
+          <span
+            key={i}
+            title={`Face ${i + 1} · detection ${Math.round(f.score * 100)}%`}
+            className={`pointer-events-none absolute rounded-[3px] border-yellow-300 shadow-[0_0_0_1px_rgba(0,0,0,0.6)] ${fill === "tile" ? "border-[1.5px]" : "border-2"}`}
+            style={{
+              left: `${(Math.max(0, x1) / w) * 100}%`,
+              top: `${(Math.max(0, y1) / h) * 100}%`,
+              width: `${((Math.min(w, x2) - Math.max(0, x1)) / w) * 100}%`,
+              height: `${((Math.min(h, y2) - Math.max(0, y1)) / h) * 100}%`,
+            }}
+          />
+        );
+      })}
+    </span>
+  );
+}
+
+function FaceIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden>
+      <path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3" />
+      <circle cx="12" cy="11" r="3" />
+      <path d="M8 17c1-1.5 2.3-2 4-2s3 .5 4 2" />
+    </svg>
   );
 }
 

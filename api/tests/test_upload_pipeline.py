@@ -171,3 +171,32 @@ def test_event_settings_and_qr(client):
     assert b"<svg" in client.get(f"/api/events/{ev['id']}/qr.svg").content
     new = client.post(f"/api/events/{ev['id']}/rotate-token").json()
     assert new["guest_url"] != ev["guest_url"]
+
+
+def test_photo_list_includes_face_boxes(client):
+    signup(client)
+    ev = create_event(client)
+    upload(client, ev["id"], {"a.jpg": picture([("red", .25, .5, .1), ("green", .75, .5, .1)])})
+    p = client.get(f"/api/events/{ev['id']}/photos").json()["photos"][0]
+    assert (p["width"], p["height"]) == (800, 600) and len(p["faces"]) == 2
+    left = min(p["faces"], key=lambda f: f["bbox"][0])["bbox"]
+    assert abs((left[0] + left[2]) / 2 - 200) < 5 and abs((left[1] + left[3]) / 2 - 300) < 5  # red square centre
+
+
+def test_bulk_delete_photos(client):
+    signup(client)
+    ev = create_event(client)
+    upload(client, ev["id"], {f"{i}.jpg": picture([("red", .1 * (i + 1), .5, .1)]) for i in range(3)})
+    with SessionLocal() as db:
+        photos = db.scalars(select(Photo).order_by(Photo.filename)).all()
+    signup(client, "intruder@example.com")
+    other = create_event(client, name="Other")
+    assert client.post(f"/api/events/{other['id']}/photos/delete",
+                       json={"photo_ids": [str(photos[0].id)]}).json() == {"deleted": 0}  # not theirs
+    client.post("/api/auth/login", json={"email": "pro@example.com", "password": "correct horse"})
+    r = client.post(f"/api/events/{ev['id']}/photos/delete", json={"photo_ids": [str(p.id) for p in photos[:2]]})
+    assert r.json() == {"deleted": 2}
+    with SessionLocal() as db:
+        assert [p.filename for p in db.scalars(select(Photo)).all()] == ["2.jpg"]
+        assert db.scalar(select(func.count()).select_from(Face)) == 1
+    assert storage.head(photos[0].original_key) is None and storage.head(photos[2].original_key)

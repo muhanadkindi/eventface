@@ -40,6 +40,8 @@ export type EventT = {
 export type PhotoT = {
   id: string; filename: string; status: string; face_count: number | null; error: string | null;
   thumb_url: string | null; web_url: string | null;
+  width: number | null; height: number | null;
+  faces: { bbox: [number, number, number, number]; score: number }[];
 };
 
 export type MatchT = {

@@ -291,6 +291,11 @@ def list_photos(
     total = db.scalar(select(func.count()).select_from(q.subquery()))
     rows = db.scalars(q.order_by(Photo.taken_at.asc().nulls_last(), Photo.created_at.asc())
                       .offset((page - 1) * per_page).limit(per_page)).all()
+    faces: dict[uuid.UUID, list[dict]] = {}
+    if rows:
+        for f in db.execute(select(Face.photo_id, Face.bbox, Face.det_score)
+                            .where(Face.photo_id.in_([p.id for p in rows]))).all():
+            faces.setdefault(f.photo_id, []).append({"bbox": f.bbox, "score": round(f.det_score, 3)})
     return {
         "total": total,
         "page": page,
@@ -302,6 +307,10 @@ def list_photos(
             "error": p.error,
             "thumb_url": storage.presign_get(p.thumb_key) if p.thumb_key else None,
             "web_url": storage.presign_get(p.web_key) if p.web_key else None,
+            "width": p.width,
+            "height": p.height,
+            # boxes are [x1, y1, x2, y2] in the photo's own pixels (after EXIF rotation)
+            "faces": faces.get(p.id, []),
         } for p in rows],
     }
 
@@ -316,6 +325,22 @@ def delete_photo(photo_id: uuid.UUID, ev: Event = Depends(owned_event), db: Sess
     db.commit()
     storage.delete_keys(keys)
     return {"ok": True}
+
+
+class BulkDeleteIn(BaseModel):
+    photo_ids: list[uuid.UUID] = Field(min_length=1, max_length=500)
+
+
+@router.post("/{event_id}/photos/delete")
+def delete_photos(body: BulkDeleteIn, ev: Event = Depends(owned_event), db: Session = Depends(get_db)):
+    """Delete several photos at once. Ids from other events are ignored."""
+    photos = db.scalars(select(Photo).where(Photo.event_id == ev.id, Photo.id.in_(body.photo_ids))).all()
+    keys = [k for p in photos for k in (p.original_key, p.web_key, p.thumb_key)]
+    for p in photos:
+        db.delete(p)  # faces cascade
+    db.commit()
+    storage.delete_keys(keys)
+    return {"deleted": len(photos)}
 
 
 # ---- removal requests -----------------------------------------------------------------------------
