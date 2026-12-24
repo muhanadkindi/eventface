@@ -10,6 +10,7 @@ import logging
 import math
 import os
 import shutil
+import tempfile
 import threading
 import urllib.request
 from types import SimpleNamespace
@@ -40,8 +41,9 @@ def model_files(home: str | None) -> dict[str, str]:
         path = os.path.join(folder, name)
         if not os.path.exists(path):
             log.info("downloading %s", url)
-            part = f"{path}.{os.getpid()}.part"
-            with urllib.request.urlopen(url, timeout=120) as r, open(part, "wb") as f:
+            # a random name: the api and worker containers share this folder and can both be downloading
+            fd, part = tempfile.mkstemp(dir=folder, suffix=".part")
+            with urllib.request.urlopen(url, timeout=120) as r, os.fdopen(fd, "wb") as f:
                 shutil.copyfileobj(r, f)
             os.replace(part, path)  # never leave a half-written model behind
         out[name] = path

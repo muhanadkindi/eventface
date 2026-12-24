@@ -1,5 +1,5 @@
-"""End-to-end with the real InsightFace buffalo_l model. Skipped unless the model is available:
-set INSIGHTFACE_HOME to a folder that has (or may download) models/buffalo_l, and run `pytest -m slow`."""
+"""End-to-end with the real models. Skipped for any model that isn't downloaded: set INSIGHTFACE_HOME to a
+folder that has models/buffalo_l and/or models/auraface, and run `pytest -m slow`."""
 import base64
 import io
 import os
@@ -13,13 +13,15 @@ pytestmark = pytest.mark.slow
 MODEL_HOME = os.environ.get("INSIGHTFACE_HOME")
 
 
-@pytest.fixture
-def real_model():
-    if not MODEL_HOME or not os.path.isdir(os.path.join(MODEL_HOME, "models", "buffalo_l")):
-        pytest.skip("real model not available (set INSIGHTFACE_HOME)")
-    from app.services.faces import InsightFaceAnalyzer, set_analyzer
+@pytest.fixture(params=["buffalo_l", "auraface"])
+def real_model(request, monkeypatch):
+    if not MODEL_HOME or not os.path.isdir(os.path.join(MODEL_HOME, "models", request.param)):
+        pytest.skip(f"{request.param} not available (set INSIGHTFACE_HOME)")
+    from app.config import get_settings
+    from app.services.faces import build_analyzer, set_analyzer
 
-    a = InsightFaceAnalyzer("buffalo_l", MODEL_HOME)
+    monkeypatch.setattr(get_settings(), "insightface_home", MODEL_HOME)
+    a = build_analyzer(request.param)
     set_analyzer(a)
     yield a
     set_analyzer(None)
