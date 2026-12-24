@@ -12,6 +12,6 @@ from .services.jobqueue import queue, redis
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO)
-    get_analyzer()  # downloads buffalo_l on first run (~280 MB), then loads it
+    get_analyzer()  # downloads the FACE_MODEL files on first run (a few hundred MB), then loads them
     storage.ensure_bucket()
     SimpleWorker([queue()], connection=redis()).work(with_scheduler=False)

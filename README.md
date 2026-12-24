@@ -126,6 +126,27 @@ face embeddings are biometric data with specific rules on notice, consent and re
 at the event (the printed QR poster says how it works), keep the expiry short, and get advice for your
 jurisdiction. This isn't legal advice.
 
+### AuraFace (commercial use allowed)
+
+Put `FACE_MODEL=auraface` in `.env`, then:
+
+```
+docker compose up -d --build
+docker compose exec worker python -m app.reindex
+```
+
+The second command redoes photos uploaded earlier. The first start downloads the two model files from
+Hugging Face. Strictness values are not comparable between models, so test before using it with real guests.
+
+To compare the two models on your own photos (only photos and people you have permission for), put the event
+photos in `seed/photos/event`, one clear photo per person in `seed/photos/people`, and run:
+
+```
+docker compose exec api python -m app.compare /seed/photos/event /seed/photos/people
+```
+
+Add `--truth /seed/photos/truth.csv` (lines of `person,photo filename`) to get found and wrong counts.
+
 **Model licence:** InsightFace's code is MIT, but the buffalo_l **pretrained weights are for
 non-commercial research only**. Before charging anyone, buy a licence from InsightFace or swap the
 model: implement `detect()` in `api/app/services/faces.py` (return boxes, detection scores, 512-d
@@ -147,7 +168,7 @@ Set these in `.env` (Compose) or in your host's environment.
 | `S3_PUBLIC_ENDPOINT` | `http://localhost:9000` | api | Endpoint browsers reach; presigned URLs are signed for it. |
 | `S3_ACCESS_KEY` / `S3_SECRET_KEY` | `eventface` / `eventface-secret` | api, worker, storage | Storage credentials. |
 | `S3_BUCKET` / `S3_REGION` | `eventface` / `us-east-1` | api, worker | Bucket (created on start if missing). |
-| `FACE_MODEL` | `buffalo_l` | worker, api | InsightFace model pack. |
+| `FACE_MODEL` | `buffalo_l` | worker, api | `auraface` (may be sold) or an InsightFace pack (non-commercial). |
 | `INSIGHTFACE_HOME` | `/models` | worker, api | Where model weights are downloaded. |
 | `COOKIE_SECURE` | `false` | api | Set `true` behind HTTPS. |
 | `TRUST_PROXY` | `true` | api | Read client IPs from `X-Forwarded-For`. |

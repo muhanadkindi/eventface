@@ -1,7 +1,10 @@
 """Face detection + embeddings behind one interface, so the model can be swapped.
 
-The default is InsightFace buffalo_l (RetinaFace detector + ArcFace 512-d embeddings + 3D landmarks for
-head pose). Its pretrained weights are licensed for non-commercial research use; see README.
+FACE_MODEL picks the model:
+- buffalo_l (default): InsightFace detector + ArcFace embeddings + 3D landmarks for head pose. Its pretrained
+  weights are licensed for non-commercial research use; see README.
+- auraface: YuNet + AuraFace, both licensed for commercial use (auraface.py).
+Both give 512-d embeddings, but they can't be compared with each other: run `python -m app.reindex` after a switch.
 """
 from __future__ import annotations
 
@@ -75,9 +78,17 @@ def get_analyzer() -> FaceAnalyzer:
     if _analyzer is None:
         with _lock:
             if _analyzer is None:
-                s = get_settings()
-                _analyzer = InsightFaceAnalyzer(s.face_model, s.insightface_home)
+                _analyzer = build_analyzer(get_settings().face_model)
     return _analyzer
+
+
+def build_analyzer(model: str) -> FaceAnalyzer:
+    home = get_settings().insightface_home
+    if model == "auraface":
+        from .auraface import AuraFaceAnalyzer
+
+        return AuraFaceAnalyzer(home)
+    return InsightFaceAnalyzer(model, home)
 
 
 def set_analyzer(a: FaceAnalyzer | None) -> None:
