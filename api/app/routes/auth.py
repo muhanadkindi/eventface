@@ -37,6 +37,8 @@ def _set_cookie(resp: Response, u: User) -> None:
 
 @router.post("/signup")
 def signup(body: SignupIn, request: Request, response: Response, db: Session = Depends(get_db)):
+    if not get_settings().allow_signup:
+        raise err(403, "signup_closed", "New accounts are turned off on this server.")
     rate_limit("signup", security.client_ip(request), (10, 3600))
     if db.scalar(select(User).where(User.email == body.email)):
         raise err(409, "email_taken", "An account with this email already exists.")

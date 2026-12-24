@@ -1,5 +1,6 @@
 from functools import lru_cache
 
+from pydantic import field_validator
 from pydantic_settings import BaseSettings
 
 
@@ -20,6 +21,10 @@ class Settings(BaseSettings):
     cookie_secure: bool = False
     # trust X-Forwarded-For (the Next.js proxy sets it); turn off if the API is exposed directly
     trust_proxy: bool = True
+    # Set the same value on the web app and the API when the API has a public address: the API then
+    # believes the visitor's IP only from requests that carry it (rate limits can't be dodged).
+    proxy_secret: str = ""
+    allow_signup: bool = True      # set false once your own account exists on a public server
     max_upload_mb: int = 60
     upload_batch: int = 100
 
@@ -42,6 +47,15 @@ class Settings(BaseSettings):
 
     liveness_min_yaw_delta: float = 12.0
     liveness_same_person: float = 0.6
+
+    @field_validator("database_url")
+    @classmethod
+    def _psycopg_driver(cls, v: str) -> str:
+        """Hosts hand out postgres:// or postgresql:// URLs; SQLAlchemy needs the driver named."""
+        for prefix in ("postgres://", "postgresql://"):
+            if v.startswith(prefix):
+                return "postgresql+psycopg://" + v[len(prefix):]
+        return v
 
 
 @lru_cache

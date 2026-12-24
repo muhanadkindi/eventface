@@ -17,6 +17,13 @@ async function proxy(req: NextRequest) {
   });
   const ip = req.headers.get("x-forwarded-for") || req.headers.get("x-real-ip");
   if (ip) headers.set("x-forwarded-for", ip.split(",")[0].trim());
+  // never pass these through from the browser
+  headers.delete("x-ef-client-ip");
+  headers.delete("x-ef-proxy-secret");
+  if (process.env.PROXY_SECRET) {
+    headers.set("x-ef-proxy-secret", process.env.PROXY_SECRET);
+    if (ip) headers.set("x-ef-client-ip", ip.split(",")[0].trim());
+  }
 
   const hasBody = !["GET", "HEAD"].includes(req.method);
   let upstream: Response;

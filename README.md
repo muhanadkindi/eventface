@@ -184,6 +184,8 @@ Most tests use a fake model that treats coloured squares as faces, so they run i
 
 ## Deploying
 
+Step-by-step guide: [DEPLOY.md](DEPLOY.md).
+
 A sensible small setup: **Vercel** for the web app, a **VPS or Railway** for the API, worker,
 Postgres and Redis, and **S3-compatible storage** (AWS S3, Cloudflare R2, Backblaze B2, or the bundled
 SeaweedFS on the VPS).

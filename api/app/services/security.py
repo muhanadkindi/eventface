@@ -73,7 +73,15 @@ def check_download_token(token: str, event_id: uuid.UUID) -> list[uuid.UUID] | N
 
 
 def client_ip(request: Request) -> str:
-    if get_settings().trust_proxy:
+    s = get_settings()
+    if s.proxy_secret:
+        given = request.headers.get("x-ef-proxy-secret", "")
+        if secrets.compare_digest(given.encode(), s.proxy_secret.encode()):
+            ip = request.headers.get("x-ef-client-ip")
+            if ip:
+                return ip
+        return request.client.host if request.client else "unknown"
+    if s.trust_proxy:
         fwd = request.headers.get("x-forwarded-for")
         if fwd:
             return fwd.split(",")[0].strip()
