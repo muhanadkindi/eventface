@@ -49,6 +49,31 @@ Vercel hosts the web pages. Railway runs the API, face processing, database and 
 
 Events and photos on your PC are not copied over.
 
+## Option: Supabase for the database and photos
+Supabase can replace R2 and the Postgres service. Railway still runs `api`, `worker`, `scheduler` and Redis:
+Supabase can't run the Python face recognition.
+
+1. supabase.com → New project. Save the database password.
+2. **Connect** → copy the **Session pooler** connection string (not Direct or Transaction) and put your
+   password in it. That is `DATABASE_URL`.
+3. Project Settings → Data API → turn it off (the app doesn't use it).
+4. Storage → New bucket `eventface`, **private**. Storage → Settings (S3 connection) → enable it and create
+   access keys.
+5. On the Railway services use:
+   ```
+   DATABASE_URL=<session pooler string>
+   S3_ENDPOINT=<the S3 endpoint shown in Storage settings>
+   S3_PUBLIC_ENDPOINT=<the same>
+   S3_REGION=<the region shown there>
+   S3_ACCESS_KEY=...
+   S3_SECRET_KEY=...
+   S3_BUCKET=eventface
+   MAX_UPLOAD_MB=50
+   ```
+
+The free plan allows 1 GB of photos, 50 MB per file and 500 MB of database, and pauses a project after a
+week without use. This setup has not been tested end to end.
+
 ## Limits
 - The face model (buffalo_l) is licensed for non-commercial research only, and Vercel's free plan is for
   non-commercial use.
